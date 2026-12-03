@@ -925,6 +925,7 @@
       <div style="margin-bottom:0.75rem">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
           <span class="card-title" style="margin:0">Season standings</span>
+          <button onclick="window._koArchive=false;window._koActiveRound=null;showTab('knockout')" style="padding:6px 14px;border-radius:99px;border:1px solid rgba(201,168,76,0.5);background:#0a1628;color:#C9A84C;font-size:12px;font-weight:700;font-family:'DM Sans',sans-serif;cursor:pointer">🏆 Knockout</button>
         </div>
         <div style="position:relative">
           <button onclick="toggleLbDropdown()" id="lb-dropdown-btn" style="width:100%;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-radius:8px;border:1px solid rgba(201,168,76,0.3);background:#0a1628;color:#C9A84C;font-size:13px;font-weight:700;font-family:'DM Sans',sans-serif;cursor:pointer;-webkit-tap-highlight-color:transparent;box-sizing:border-box">
@@ -1501,7 +1502,7 @@ function getSundays() {
   return getSeasonDates().map(e => e.date);
 }
 
-let db = { players:[], events:[], rounds:[], noticeboard:[], knockout_matches:[], season_status:[], season_membership:[] };
+let db = { players:[], events:[], rounds:[], noticeboard:[], knockout_matches:[], knockout_archived:[], season_status:[], season_membership:[] };
 
 // ── SEASON LOCK ─────────────────────────────────────────────
 // Locked = final game of the year published (or admin forced). While locked
@@ -1754,6 +1755,7 @@ async function loadAll() {
     db.rounds           = rounds           || [];
     db.noticeboard      = noticeboard      || [];
     db.knockout_matches = (knockout_matches || []).filter(m => !m.archived);
+    db.knockout_archived = (knockout_matches || []).filter(m => m.archived);
     db.season_archives  = season_archives  || [];
     const pill = document.getElementById('conn-pill');
     pill.textContent = 'Connected'; pill.className = 'conn-pill ok';
@@ -9829,9 +9831,17 @@ function renderKnockout() {
   const el = document.getElementById('knockout-content');
   if (!el) return;
   try {
-    const allMatches = db.knockout_matches;
+    const hasArchive = (db.knockout_archived||[]).length > 0;
+    if (!hasArchive) window._koArchive = false;
+    const viewArchive = !!window._koArchive && hasArchive;
+    const allMatches = viewArchive ? db.knockout_archived : db.knockout_matches;
+    const archYear = (() => { const m = (db.knockout_archived||[])[0]; const y = m && m.created_at ? +String(m.created_at).slice(0,4) : 2026; return y || 2026; })();
+    const koPills = hasArchive ? ('<div style="display:flex;gap:6px;margin-bottom:12px">' + [[false, String(archYear+1)], [true, String(archYear)]].map(([a,l]) => {
+      const on = viewArchive === a;
+      return `<button onclick="setKoView(${a})" style="padding:5px 16px;border-radius:99px;font-size:12px;font-weight:700;font-family:'DM Sans',sans-serif;cursor:pointer;border:1px solid ${on?'#C9A84C':'rgba(255,255,255,0.15)'};background:${on?'#C9A84C':'transparent'};color:${on?'#0a1628':'rgba(255,255,255,0.6)'}">${l}</button>`;
+    }).join('') + '</div>') : '';
     if (!allMatches.filter(m=>!m.is_bye).length) {
-      el.innerHTML = '<div style="background:#0a1628;border-radius:12px;padding:3rem;text-align:center;color:rgba(255,255,255,0.4)">No knockout draw yet</div>';
+      el.innerHTML = '<div style="background:#0a1628;border-radius:12px;padding:14px">' + koPills + '<div style="padding:2.5rem 1rem;text-align:center;color:rgba(255,255,255,0.4)">No knockout draw yet</div>' + (isAdmin && !viewArchive ? '<div style="text-align:center"><button class="btn sm" onclick="showKnockoutSetup()" style="background:#C9A84C;color:#0a1628;border-color:#C9A84C;font-weight:700">Set up the draw</button></div>' : '') + '</div>';
       return;
     }
 
@@ -9891,8 +9901,8 @@ function renderKnockout() {
       const done = m.status === 'complete';
       const p1won = done && m.winner_id === m.player1_id;
       const p2won = done && m.winner_id === m.player2_id;
-      const isMyMatch = activeRound === live && pid && !done && (m.player1_id===pid||m.player2_id===pid);
-      const isLiveMatch = activeRound === live && !done && (m.player1_id||m.player2_id);
+      const isMyMatch = !viewArchive && activeRound === live && pid && !done && (m.player1_id===pid||m.player2_id===pid);
+      const isLiveMatch = !viewArchive && activeRound === live && !done && (m.player1_id||m.player2_id);
       const fresh = isAvailabilityFresh(m);
       const myAvail = fresh && (m.player1_id===pid ? m.p1_available : m.p2_available);
       const bothAvail = fresh && m.p1_available && m.p2_available;
@@ -9901,7 +9911,7 @@ function renderKnockout() {
       const myBadge = isMyMatch ? `<div style="background:rgba(201,168,76,0.15);border-bottom:0.5px solid rgba(201,168,76,0.2);padding:4px 14px;font-size:9px;font-weight:700;color:#C9A84C;letter-spacing:.08em">YOUR MATCH</div>` : '';
       const bothBadge = bothAvail ? `<div style="background:rgba(22,163,74,0.1);border-bottom:0.5px solid rgba(22,163,74,0.18);padding:4px 14px;font-size:9px;font-weight:600;color:#4ade80">Both available!</div>` : '';
       const availBtn = isMyMatch ? `<div onclick="toggleMatchAvailability('${m.id}')" style="padding:10px 14px;background:${myAvail?'rgba(22,163,74,0.1)':'rgba(201,168,76,0.07)'};border-top:0.5px solid rgba(255,255,255,0.06);font-size:12px;font-weight:600;color:${myAvail?'#4ade80':'#C9A84C'};cursor:pointer;text-align:center">${myAvail?'✓ Available':'Confirm availability'}</div>` : '';
-      const settleBtn = isAdmin && !done ? `<div onclick="showMatchEntry('${m.id}')" style="padding:10px 14px;background:rgba(201,168,76,0.07);border-top:0.5px solid rgba(255,255,255,0.05);font-size:12px;font-weight:600;color:#C9A84C;cursor:pointer;text-align:center">Settle match →</div>` : '';
+      const settleBtn = isAdmin && !viewArchive && !done ? `<div onclick="showMatchEntry('${m.id}')" style="padding:10px 14px;background:rgba(201,168,76,0.07);border-top:0.5px solid rgba(255,255,255,0.05);font-size:12px;font-weight:600;color:#C9A84C;cursor:pointer;text-align:center">Settle match →</div>` : '';
       const winnerBadge = done ? `<div style="padding:8px 14px;background:rgba(22,163,74,0.08);border-top:0.5px solid rgba(22,163,74,0.15);font-size:11px;color:rgba(255,255,255,0.4);text-align:center">Match complete</div>` : '';
 
       return `<div style="position:relative;background:#1a3050;border-radius:12px;overflow:hidden;border:${isMyMatch?'1.5px solid #C9A84C':done?'0.5px solid rgba(22,163,74,0.2)':'0.5px solid rgba(255,255,255,0.1)'}">
@@ -9921,7 +9931,7 @@ function renderKnockout() {
     const statusCol = rDone === rTotal && rTotal > 0 ? '#4ade80' : isLiveRound ? '#C9A84C' : 'rgba(255,255,255,0.4)';
 
     // Admin menu
-    const koAdminBtn = isAdmin ? ('<div style="position:relative;display:inline-block">'
+    const koAdminBtn = isAdmin && !viewArchive ? ('<div style="position:relative;display:inline-block">'
       + '<button onclick="toggleKoAdminMenu()" style="padding:7px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);font-size:12px;font-weight:600;cursor:pointer;font-family:\'DM Sans\',sans-serif">Admin ▾</button>'
       + '<div id="ko-admin-menu" style="display:none;position:absolute;top:calc(100% + 6px);right:0;background:#1a3050;border:1px solid rgba(255,255,255,0.15);border-radius:10px;z-index:99;min-width:200px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,0.5)">'
       + '<button onclick="toggleKoAdminMenu();showPendingMatches()" style="width:100%;padding:12px 16px;border:none;background:rgba(201,168,76,0.06);text-align:left;font-size:13px;font-family:\'DM Sans\',sans-serif;cursor:pointer;color:#C9A84C;border-bottom:0.5px solid rgba(255,255,255,0.08);font-weight:700">Settle pending matches</button>'
@@ -9933,9 +9943,10 @@ function renderKnockout() {
     el.innerHTML = `<div style="background:#0a1628;border-radius:12px;padding:14px">
       <!-- Header -->
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-        <div style="font-size:14px;font-weight:700;color:white">🏆 Knockout</div>
+        <div style="font-size:14px;font-weight:700;color:white">🏆 Knockout${viewArchive?' '+archYear:''}</div>
         ${koAdminBtn}
       </div>
+      ${koPills}
 
       <!-- Round tabs -->
       <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:12px;margin-bottom:4px;-webkit-overflow-scrolling:touch;scrollbar-width:none">
@@ -9952,6 +9963,12 @@ function renderKnockout() {
     </div>`;
 
   } catch(e){ console.error('renderKnockout:',e.message,e.stack); }
+}
+
+function setKoView(archive) {
+  window._koArchive = !!archive;
+  window._koActiveRound = null;
+  renderKnockout();
 }
 
 function koSetRound(r) {
